@@ -15,13 +15,12 @@ Claude Code 的 `--channels` 参数允许 MCP 服务器向当前会话推送实�
 
 ## 支持版本
 
-- 适用于 **Claude Code v2.1.80 及以上版本**
+- 仅在 **Linux** 环境下完成过实际验证
 - 已在 **2.1.81**、**2.1.83**、**2.1.104** 上完成适配/验证
 - 当前 README 重点说明的是 **2.1.104** 这一轮更新后的补丁逻辑
 - 仍然坚持使用**稳定字符串锚点**（属性名、返回值、字符串字面量），不依赖混淆变量名
-- 自动检测官方安装方式对应的二进制（**Native Install**、**Homebrew**、**WinGet**）并全部打补丁
+- 脚本支持自动检测官方安装方式对应的目标，但默认更推荐你**手动指定实际要修补的文件路径**
 - 支持 `2.1.85` 这类带点版本号的独立二进制文件名；对应备份会写成同目录下的 `2.1.85.bak`
-- 如果安装路径是自定义的，可手动指定 `--binary`
 - 如果未找到预期代码模式，补丁会拒绝执行
 
 ## 这次更新包含什么
@@ -32,7 +31,7 @@ Claude Code 的 `--channels` 参数允许 MCP 服务器向当前会话推送实�
 - 保留 capability check，只去掉阻止 channels 注册的业务限制
 - 无法安全定位时，自动回退到 legacy 等长字节替换方案
 - 同步处理较新构建里的 **Bun runtime fallback**，把 `// @bun @bytecode` 改成 `// @bun @source__`，确保运行时使用已修改过的源码副本
-- 在 macOS 上统一执行 ad-hoc `codesign`，降低补丁后二进制因签名失效而无法启动的问题
+- 这一次针对 2.1.104 的定位、分析、适配与说明整理，主要由 **Claude Code** 协助完成
 
 ## 它绕过了哪些限制
 
@@ -50,17 +49,23 @@ Claude Code 的 channels 能力通常受三层检查限制：
 
 - **Python 3.10+**
 
+### 先确认要修补哪个文件
+
+这次要说明清楚：实际要修补的目标不是这个仓库目录本身，也不是配置文件，而是 Claude Code 安装目录里的 **JS 文件 `cli.js`**。
+
+如果你不确定脚本自动匹配到了哪个目标，最稳妥的方式是直接手动指定你正在使用的那个 `cli.js` 路径。也就是说，虽然脚本保留了自动检测逻辑，但默认更推荐你自己把目标文件写明。
+
 ### 基本命令
 
 ```bash
-# 应用补丁（自动检测所有已安装的二进制）
-python patch.py
-
 # 只检查检测结果和将采用的补丁策略，不修改文件
 python patch.py --check
 
-# 对指定二进制路径应用补丁
-python patch.py --binary /path/to/claude
+# 对指定 cli.js 路径应用补丁（推荐）
+python patch.py --binary /path/to/cli.js
+
+# 对指定 cli.js 路径只做检查，不写入
+python patch.py --binary /path/to/cli.js --check
 
 # 强制使用整体 decision-function 补丁策略
 python patch.py --strategy decision
@@ -75,35 +80,20 @@ python patch.py revert
 ### 推荐使用流程
 
 ```bash
-# 1) 先看当前二进制会采用哪种策略
-python patch.py --check
+# 1) 先确认你实际在用的 cli.js 路径
+# 例如可先自己定位 Claude Code 安装目录中的 cli.js
 
-# 2) 再执行实际补丁
-python patch.py
+# 2) 先只检查，不写入
+python patch.py --binary /path/to/cli.js --check
 
-# 3) 补丁完成后，用 channels 启动 Claude Code
+# 3) 再执行实际补丁
+python patch.py --binary /path/to/cli.js
+
+# 4) 补丁完成后，用 channels 启动 Claude Code
 claude --channels plugin:telegram@claude-plugins-official
 ```
 
-如果你使用的是自定义安装路径，推荐这样执行：
-
-```bash
-python patch.py --binary /path/to/claude --check
-python patch.py --binary /path/to/claude
-```
-
-## macOS 签名说明
-
-修改 macOS 上的 Mach-O 二进制会使原有代码签名失效。当前版本的 `patch.py` 会在 Darwin 环境下统一执行 ad-hoc 重签名，不依赖运行脚本的 Python 进程架构；这也覆盖了 Apple Silicon 机器上通过 Rosetta 或 x86_64 Python 执行脚本的场景。
-
-Apple Silicon（`arm64`）对无效签名更敏感，因此这一步尤其重要。需要说明的是，当前仓库维护者没有 Mac M 系列机器，这条路径仍然缺少维护者本地真机回归验证。
-
-如果你使用的是旧版脚本，或需要手动恢复签名，请执行：
-
-```bash
-codesign --remove-signature /path/to/claude
-codesign -s - /path/to/claude
-```
+如果你非常确定当前环境中的自动检测结果是对的，也可以直接执行 `python patch.py`。但按照目前已验证的实际使用经验，README 默认推荐的仍然是**手动指定 `cli.js` 路径**。
 
 ## 工作原理
 
@@ -220,6 +210,12 @@ noAuth: +SL()?.accessToken
 - **模式匹配**：动态定位目标，不依赖硬编码偏移，也不会静默损坏文件
 - **原子写入**：使用临时文件和 `os.replace()`，避免破坏正在运行的二进制
 - **可恢复**：`python patch.py revert` 可以随时恢复所有二进制
+
+## 不同版本如何继续适配
+
+如果后续 Claude Code 版本再次变化，这个仓库里的现成规则不一定能直接命中。但目前这套思路本身是可以继续复用的：围绕稳定字符串锚点、局部定位、字节校验和小范围等长修改，继续分析新的 `cli.js`。
+
+这类版本适配工作同样可以继续借助 **Claude Code** 完成，例如让它协助阅读 bundle、比对关键 gate、调整锚点、补充校验逻辑，再由你自己验证实际运行效果。
 
 ## 致谢
 

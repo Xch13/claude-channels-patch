@@ -15,13 +15,12 @@ The current script first tries a **whole decision-function patch**: it preserves
 
 ## Supported versions
 
-- Intended for **Claude Code v2.1.80 and above**
+- Verified in practice only on **Linux** so far
 - Adapted / verified against **2.1.81**, **2.1.83**, and **2.1.104**
 - This README refresh is primarily documenting the latest **2.1.104** patch update
 - Uses **stable string anchors** (property names, return values, string literals), not minified variable names
-- Auto-detects binaries from official install methods (**Native Install**, **Homebrew**, **WinGet**) and patches them all
+- The script can auto-detect official install targets, but the recommended default is to **manually specify the exact file you want to patch**
 - Supports standalone version-suffixed binary names such as `2.1.85`; backups are written alongside as `2.1.85.bak`
-- If your install is in a custom path, use `--binary`
 - The patch refuses to apply if the expected patterns are not found
 
 ## What's new in this update
@@ -32,7 +31,7 @@ This refresh mainly adds compatibility work for **Claude Code 2.1.104** and reor
 - Keep the capability check, remove the business gates that block channel registration
 - Automatically fall back to the legacy equal-length byte patch when the function cannot be located safely
 - Patch the newer **Bun runtime fallback** too by flipping `// @bun @bytecode` to `// @bun @source__`, so runtime execution uses the patched source copy
-- Run ad-hoc `codesign` on macOS after patching to reduce launch failures caused by invalidated signatures
+- The locating, analysis, adaptation, and documentation refresh for this 2.1.104 update were completed with substantial assistance from **Claude Code**
 
 ## What it bypasses
 
@@ -50,17 +49,23 @@ Claude Code's channels flow is typically gated by three checks:
 
 - **Python 3.10+**
 
+### Which file should you patch?
+
+This needs to be stated clearly: the actual patch target is not this repository directory and not a config file. The file you need to patch is the **`cli.js` JavaScript file** inside your Claude Code installation.
+
+If you are not sure what the script auto-detected, the safest workflow is to manually pass the exact `cli.js` path you are actually using. In other words, the auto-detection logic is still there, but the recommended default is to specify the target file yourself.
+
 ### Basic commands
 
 ```bash
-# Apply patch (auto-detects all installed binaries)
-python patch.py
-
-# Check detected binaries and chosen patch strategy without modifying files
+# Check detected targets and chosen patch strategy without modifying files
 python patch.py --check
 
-# Apply to a specific binary path
-python patch.py --binary /path/to/claude
+# Apply to a specific cli.js path (recommended)
+python patch.py --binary /path/to/cli.js
+
+# Check a specific cli.js path without writing changes
+python patch.py --binary /path/to/cli.js --check
 
 # Force the whole decision-function strategy
 python patch.py --strategy decision
@@ -75,35 +80,20 @@ python patch.py revert
 ### Recommended flow
 
 ```bash
-# 1) Inspect what strategy will be used
-python patch.py --check
+# 1) First identify the cli.js path you are actually using
+# For example, locate cli.js inside your Claude Code installation
 
-# 2) Apply the patch
-python patch.py
+# 2) Inspect only, without writing
+python patch.py --binary /path/to/cli.js --check
 
-# 3) Start Claude Code with channels enabled
+# 3) Apply the patch
+python patch.py --binary /path/to/cli.js
+
+# 4) Start Claude Code with channels enabled
 claude --channels plugin:telegram@claude-plugins-official
 ```
 
-If your Claude binary is in a custom path, use:
-
-```bash
-python patch.py --binary /path/to/claude --check
-python patch.py --binary /path/to/claude
-```
-
-## macOS code-signing note
-
-Modifying a Mach-O binary on macOS invalidates the original code signature. The current `patch.py` performs ad-hoc re-signing on Darwin regardless of the Python process architecture; this also covers running the script under Rosetta or an x86_64 Python on Apple Silicon.
-
-Apple Silicon (`arm64`) is especially sensitive to invalid signatures, so this matters most there. That said, there is still no maintainer-owned Mac M-series machine available for local real-device regression verification on this path.
-
-If you are using an older script version, or need to re-sign manually, run:
-
-```bash
-codesign --remove-signature /path/to/claude
-codesign -s - /path/to/claude
-```
+If you are very sure the current environment's auto-detection result is correct, you can still run `python patch.py` directly. But based on current verified usage, this README recommends **manually specifying the `cli.js` path** by default.
 
 ## How it works
 
@@ -220,6 +210,12 @@ The binary embeds the bundled JS twice (main thread and worker). Every patch is 
 - **Pattern matching**: targets are located dynamically; no hardcoded offsets, no silent corruption
 - **Atomic write**: uses a temp file plus `os.replace()` to avoid corrupting a running binary
 - **Revertible**: `python patch.py revert` restores binaries at any time
+
+## Adapting future versions
+
+If a later Claude Code release changes again, the current rules in this repository may no longer match directly. But the underlying method is still reusable: use stable string anchors, local offset discovery, byte verification, and small equal-length edits to analyze the new `cli.js`.
+
+That adaptation work can also continue to be assisted by **Claude Code**: use it to inspect the bundle, compare the relevant gates, update anchors, and tighten verification logic, then validate the runtime behavior yourself.
 
 ## Acknowledgements
 
